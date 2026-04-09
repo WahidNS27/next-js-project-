@@ -1,69 +1,55 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import { supabaseAdmin } from "@/lib/supabase";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export async function POST(request: Request) {
   try {
     const { name, email, password } = await request.json();
 
-    // Validate input
     if (!name || !email || !password) {
       return NextResponse.json(
-        { error: "Name, email, and password are required" },
+        { error: "All fields are required" },
         { status: 400 }
       );
     }
 
-    if (password.length < 6) {
-      return NextResponse.json(
-        { error: "Password must be at least 6 characters" },
-        { status: 400 }
-      );
-    }
-
-    // Check if user already exists
-    const { data: existingUser } = await supabaseAdmin
-      .from("users")
-      .select("id")
-      .eq("email", email)
-      .single();
+    // Check if user exists using Drizzle ORM
+    const existingUser = await db.query.users.findFirst({
+      where: eq(users.email, email),
+    });
 
     if (existingUser) {
       return NextResponse.json(
-        { error: "An account with this email already exists" },
+        { error: "Email already registered" },
         { status: 409 }
       );
     }
 
-    // Hash the password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Insert the new user
-    const { data: newUser, error } = await supabaseAdmin
-      .from("users")
-      .insert({
+    // Insert user using Drizzle ORM
+    const [newUser] = await db
+      .insert(users)
+      .values({
         name,
         email,
         password: hashedPassword,
-        role: "user", // New signups are always regular users
       })
-      .select("id, name, email, role")
-      .single();
-
-    if (error) {
-      console.error("Supabase insert error:", error);
-      return NextResponse.json(
-        { error: "Failed to create account" },
-        { status: 500 }
-      );
-    }
+      .returning({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+      });
 
     return NextResponse.json(
-      { message: "Account created successfully", user: newUser },
+      { message: "Signup success", user: newUser },
       { status: 201 }
     );
-  } catch (error) {
-    console.error("Signup error:", error);
+  } catch (err) {
+    console.error("SIGNUP ERROR:", err);
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 }
